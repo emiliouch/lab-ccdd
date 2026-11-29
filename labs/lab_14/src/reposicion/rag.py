@@ -11,10 +11,15 @@ import chromadb
 from langchain_chroma import Chroma
 from langchain_core.documents import Document
 from langchain_core.embeddings import Embeddings
+from langchain_text_splitters import (
+    MarkdownHeaderTextSplitter,
+    RecursiveCharacterTextSplitter,
+)
 
 from src.reposicion.config import Settings
 from src.reposicion.contratos import (
     COLECCION,
+    TAMANO_MAXIMO,
     FragmentoPolitica,
     ResumenIngesta,
 )
@@ -77,9 +82,37 @@ def fragmentar_politica(texto: str, archivo: str) -> list[Document]:
     antepone la ruta a su texto para que la regla no pierda su contexto. Una
     sección muy larga se parte por tamaño sin mezclarse con otra.
     """
-    raise NotImplementedError(
-        "Completen fragmentar_politica antes de ejecutar esta celda."
-    )
+    niveles = [("#", "h1"), ("##", "h2"), ("###", "h3")]
+    por_encabezados = MarkdownHeaderTextSplitter(headers_to_split_on=niveles)
+    fragmentos: list[Document] = []
+    for seccion in por_encabezados.split_text(texto):
+        ruta = " > ".join(
+            seccion.metadata[nombre]
+            for _, nombre in niveles
+            if nombre in seccion.metadata
+        )
+        encabezado = f"{ruta}\n\n"
+        contenido = seccion.page_content.strip()
+        if len(encabezado) + len(contenido) <= TAMANO_MAXIMO:
+            partes = [contenido]
+        else:
+            # El tamaño descuenta la ruta, que se antepone a cada parte.
+            por_tamano = RecursiveCharacterTextSplitter(
+                chunk_size=TAMANO_MAXIMO - len(encabezado), chunk_overlap=100
+            )
+            partes = por_tamano.split_text(contenido)
+        for parte in partes:
+            fragmentos.append(
+                Document(
+                    page_content=encabezado + parte,
+                    metadata={
+                        "archivo": archivo,
+                        "ruta_seccion": ruta,
+                        "indice": len(fragmentos),
+                    },
+                )
+            )
+    return fragmentos
 
 
 def ingestar_politicas(carpeta: Path, coleccion: Any) -> ResumenIngesta:
