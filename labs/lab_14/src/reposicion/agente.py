@@ -3,12 +3,15 @@
 from typing import Any
 
 from langchain.agents import create_agent
+from langchain.agents.middleware import HumanInTheLoopMiddleware
 from langchain.agents.structured_output import ToolStrategy
 from langchain_core.language_models.chat_models import BaseChatModel
 
 from src.reposicion.aprobacion import crear_checkpointer
 from src.reposicion.contratos import RespuestaAgente
+from src.reposicion.herramienta_orden import registrar_orden_reposicion
 from src.reposicion.herramienta_politicas import buscar_politicas
+from src.reposicion.herramienta_proveedores import buscar_proveedores
 from src.reposicion.herramienta_reservas import consultar_reservas
 from src.reposicion.instrucciones import construir_instrucciones
 from src.reposicion.modelos_llm import crear_modelo_chat
@@ -25,10 +28,26 @@ def crear_agente(
     la solicitud de compra con la pausa en que Pilar elige el proveedor. Con `modelo=None` usa el
     modelo del `.env`, y sin `checkpointer` usa `crear_checkpointer()`.
     """
+    aprobacion = HumanInTheLoopMiddleware(
+        interrupt_on={
+            "registrar_orden_reposicion": {
+                "allowed_decisions": ["edit", "reject"],
+                "description": (
+                    "Elijan el proveedor antes de enviar la solicitud a compras."
+                ),
+            }
+        }
+    )
     return create_agent(
         model=modelo or crear_modelo_chat(),
-        tools=[consultar_reservas, buscar_politicas],
+        tools=[
+            consultar_reservas,
+            buscar_politicas,
+            buscar_proveedores,
+            registrar_orden_reposicion,
+        ],
         system_prompt=construir_instrucciones(),
         response_format=ToolStrategy(RespuestaAgente),
+        middleware=[aprobacion],
         checkpointer=checkpointer or crear_checkpointer(),
     )
